@@ -140,6 +140,11 @@ func projectExtensions(chat *engine.ChatRequest, from, to Protocol) error {
 			return unsupported("Responses input layout")
 		}
 		for _, item := range layout {
+			// A Responses message may omit type alongside typed tool items.
+			// The wire validator already checks its closed message fields.
+			if item["type"] == nil && item["role"] != nil && item["content"] != nil {
+				continue
+			}
 			var kind string
 			if json.Unmarshal(item["type"], &kind) != nil {
 				return unsupported("Responses input layout")

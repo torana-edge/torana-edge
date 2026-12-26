@@ -25,6 +25,22 @@ func requestPath(p Protocol) string {
 	return path
 }
 
+func TestResponsesShorthandWithTypedCallBridges(t *testing.T) {
+	raw := bytes.Replace([]byte(requestFixtures[OpenAIResponses]), []byte(`"type":"message",`), nil, 1)
+	chat, err := ParseRequest(OpenAIResponses, raw, requestPath(OpenAIResponses))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ProjectRequest(chat, OpenAIResponses, OpenAIChat, RequestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Messages) != 4 || out.Messages[1].Blocks[0].Text.Text != "weather?" ||
+		out.Messages[2].Blocks[0].ToolUse.ID != "call_a" || out.Messages[3].Blocks[0].ToolResult.ToolCallID != "call_a" {
+		t.Fatalf("mixed input lost conversation facts: %+v", out.Messages)
+	}
+}
+
 func TestRequestTranslationToolConversationMatrix(t *testing.T) {
 	for from, raw := range requestFixtures {
 		for to := range requestFixtures {
