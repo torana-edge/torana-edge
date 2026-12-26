@@ -59,6 +59,28 @@ func TestPluginTestRunsCompiledMutator(t *testing.T) {
 	}
 }
 
+func TestPluginTestPIIGuardToolResult(t *testing.T) {
+	dir := os.Getenv("TORANA_PLUGIN_BUNDLES_DIR")
+	if dir == "" {
+		t.Skip("TORANA_PLUGIN_BUNDLES_DIR unset")
+	}
+	bundle := filepath.Join(dir, "pii_guard")
+	if _, err := os.Stat(filepath.Join(bundle, "plugin.wasm")); os.IsNotExist(err) {
+		t.Skip("pii_guard bundle not present")
+	}
+	// Even a clean result requires a conversation ID to look up prior decisions.
+	const request = `{"messages":[{"role":"tool","blocks":[{"toolResult":{"toolCallId":"c1","content":[{"text":{"text":"clean"}}]}}]}]}`
+	raw := `{"request":` + request + `,"expected_request":` + request + `,"expected_verdicts":{}}`
+	scenario := filepath.Join(t.TempDir(), "scenario.json")
+	if err := os.WriteFile(scenario, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if err := Run([]string{"plugin", "test", bundle, "--scenario", scenario}, &out, &stderr); err != nil {
+		t.Fatalf("pii_guard plugin test: %v\nstderr=%s", err, stderr.String())
+	}
+}
+
 func TestPluginTestRunsCompiledStreamJournal(t *testing.T) {
 	src := filepath.Join("..", "..", "examples", "plugins", "test-stream-journal")
 	testfixture.Require(t, filepath.Join(src, "plugin.wasm"))

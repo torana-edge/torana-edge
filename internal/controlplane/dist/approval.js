@@ -1,5 +1,21 @@
 globalThis.ToranaApproval = (() => {
   let active = false;
+  const modelSharing = 'The plugin chooses what to send to the selected provider. Calls may include private conversation text, tool output and tool definitions. A remote provider receives that data and may charge for each call.';
+
+  function modelDestination(binding, providers) {
+    if (!binding.provider) return 'Choose a provider already configured in Settings.';
+    const provider = providers?.[binding.provider];
+    let origin = 'address unavailable, check Settings';
+    // Display only the origin. Provider URLs can carry credentials, private
+    // paths and query parameters. Never copy them into the approval dialog.
+    try {
+      const url = new URL(provider?.url);
+      if (url.protocol === 'https:' || url.protocol === 'http:') origin = url.origin;
+    } catch { /* Keep the generic fallback for an unavailable address. */ }
+    const model = binding.model?.trim() || provider?.default_model?.trim();
+    return `${binding.provider} (${origin}) · ${model || 'provider default model'}`;
+  }
+
   function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -18,6 +34,17 @@ globalThis.ToranaApproval = (() => {
     const description = element('p', 'Review the access you are granting to this installed plugin. Approval and enablement are saved together.');
     description.id = 'approval-description';
     dialog.append(title, description);
+    const models = Object.entries(review.resources.model_services || {});
+    if (models.length) {
+      dialog.appendChild(element('strong', 'Model data sharing'));
+      dialog.appendChild(element('p', modelSharing));
+      const destinations = element('ul', '', 'approval-access');
+      for (const [slot, binding] of models) {
+        const destination = review.modelDestinations?.[slot] || modelDestination(binding);
+        destinations.appendChild(element('li', `${slot} → ${destination} · up to ${binding.max_input_bytes.toLocaleString()} input bytes per call`));
+      }
+      dialog.appendChild(destinations);
+    }
     const access = element('ul', '', 'approval-access');
     const permissions = review.permissions;
     for (const permission of permissions) {
@@ -30,7 +57,7 @@ globalThis.ToranaApproval = (() => {
     for (const [path, grant] of Object.entries(review.resources.files || {})) {
       resources.appendChild(element('li', `${path}: ${grant.max_bytes.toLocaleString()} bytes per file, up to ${grant.retained_files} retained rotations in addition to the current file.`));
     }
-    for (const [group, label] of [['credentials', 'Credentials'], ['http_endpoints', 'HTTP endpoints'], ['model_services', 'Model services'], ['pricing_resources', 'Pricing resources'], ['prompt_cache_policies', 'Prompt-cache policies']]) {
+    for (const [group, label] of [['credentials', 'Credentials'], ['http_endpoints', 'HTTP endpoints'], ['pricing_resources', 'Pricing resources'], ['prompt_cache_policies', 'Prompt-cache policies']]) {
       const names = Object.keys(review.resources[group] || {});
       if (names.length) resources.appendChild(element('li', `${label}: ${names.join(', ')}. Review their exact bindings and limits below.`));
     }
@@ -68,5 +95,5 @@ globalThis.ToranaApproval = (() => {
       if (previousFocus?.isConnected) previousFocus.focus({preventScroll: true});
     }
   }
-  return {confirm};
+  return {confirm, modelSharing, modelDestination};
 })();

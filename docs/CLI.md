@@ -134,10 +134,26 @@ torana conversations --json
 torana agent discover
 ```
 
+`stats` reports totals since startup. Use `total_prompt_tokens` to compare
+traffic across providers. It includes cache reads and writes once, even when
+the provider reports them separately. `total_tokens_in` preserves the sum of
+provider-native input counts for existing scripts. For the share served from
+cache, use `prompt_cache_read_fraction` (0 to 1). Torana omits this field when
+there are no usable prompt tokens. Missing usage, overflowing totals and
+reports with more cache reads than prompt tokens do not enter this fraction.
+
+Run `torana stats | jq '.plugin_state'` to check current
+[plugin state limits](PLUGINS.md#checking-state-usage). This snapshot includes
+shared bytes used and the highest per-plugin key count. It survives a restart
+along with the underlying state. The field is absent if usage is unavailable.
+
 `feed` returns the latest 200 request-metadata events held in memory. It is
 bounded, contains no prompt or response bodies, and resets on restart. Use
 `torana feed --follow` for a live, tail-like stream. Torana does not store a
-complete traffic feed.
+complete traffic feed. `plugins` lists all invoked plugins. A `transform`
+verdict also lists the plugins that returned accepted request replacements
+in `transformed_by`, in execution order. Explicit block, respond and route
+verdicts take priority and omit that list.
 
 Live configuration, plugin, statistics, and feed commands print JSON by default (`--json` is also
 accepted). Diagnostics go to stderr; failures exit nonzero. `conversations`
@@ -318,7 +334,7 @@ anchor: verify the publisher and provenance yourself.
 
 Repository URLs and local directories still build source, using the plugin’s
 required toolchain. An existing local path takes precedence over a catalogue
-name. For maintained Go source, install Git and Go 1.26.6+; Rust source must be
+name. For maintained Go source, install Git and Go 1.26.12+; Rust source must be
 cloned, reviewed and built locally.
 `plugin status` and the commands below inspect or change the running instance,
 which may use a different plugin directory. `plugin status` reports that

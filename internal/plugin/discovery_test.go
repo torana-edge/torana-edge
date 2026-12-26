@@ -965,11 +965,11 @@ func TestRunBeforeRequestTrackedReportsOnlyAcceptedReplacement(t *testing.T) {
 			Model:    "m",
 			Messages: []engine.Message{{Role: engine.RoleUser, Blocks: []engine.Block{{Text: &engine.TextBlock{Text: "hi"}}}}},
 		}
-		out, changed, err := pipeline.RunBeforeRequestTracked(context.Background(), 1, in, nil)
+		out, transformedBy, err := pipeline.RunBeforeRequestTracked(context.Background(), 1, in, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if changed {
+		if len(transformedBy) != 0 {
 			t.Fatal("empty pipeline reported a request replacement")
 		}
 		if out != in {
@@ -988,12 +988,12 @@ func TestRunBeforeRequestTrackedReportsOnlyAcceptedReplacement(t *testing.T) {
 				Parameters: mustReq(`{"type":"object"}`),
 			}},
 		}
-		out, changed, err := pipeline.RunBeforeRequestTracked(context.Background(), 2, in, nil)
+		out, transformedBy, err := pipeline.RunBeforeRequestTracked(context.Background(), 2, in, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !changed {
-			t.Fatal("accepted plugin replacement was not reported")
+		if len(transformedBy) != 1 || transformedBy[0] != "test-mutator" {
+			t.Fatalf("accepted plugin replacement attributed to %v", transformedBy)
 		}
 		if out == in || out.Tools[0].Description != "described by test-mutator" {
 			t.Fatalf("replacement was not applied: %+v", out)

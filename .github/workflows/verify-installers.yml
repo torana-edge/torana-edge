@@ -1,0 +1,55 @@
+name: Verify published installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'torana-edge/torana-edge' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Compare the published tag and latest installs on Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          sh scripts/install.sh --no-modify-path --install-dir "$work/pinned" --version "$GITHUB_REF_NAME"
+          sh scripts/install.sh --no-modify-path --install-dir "$work/latest"
+          cmp "$work/pinned/torana" "$work/latest/torana"
+          for channel in pinned latest; do
+            version=$("$work/$channel/torana" version)
+            echo "$channel returned $version"
+            test "$version" = "${GITHUB_REF_NAME#v}"
+          done
+      - name: Compare the published tag and latest installs on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $pinned = Join-Path $work 'pinned'
+          $latest = Join-Path $work 'latest'
+          & ./scripts/install.ps1 -NoModifyPath -InstallDir $pinned -Version $env:GITHUB_REF_NAME
+          & ./scripts/install.ps1 -NoModifyPath -InstallDir $latest
+          if ((Get-FileHash "$pinned/torana.exe").Hash -ne (Get-FileHash "$latest/torana.exe").Hash) {
+            throw 'The latest installer downloaded a different binary'
+          }
+          foreach ($dir in $pinned, $latest) {
+            $version = & "$dir/torana.exe" version
+            Write-Host "$dir returned $version"
+            if ($LASTEXITCODE -ne 0 -or $version -ne $env:GITHUB_REF_NAME.Substring(1)) {
+              throw 'Unexpected installed version'
+            }
+          }

@@ -17,6 +17,12 @@ must contain at least one of the five hook inputs: `request`, `response`,
 `torana.v1`, independent of any provider wire format. Protobuf `bytes` fields
 are base64 strings and 64-bit integers are JSON strings.
 
+Request, stream and response hooks share the synthetic conversation ID
+`plugin-test` in their execution metadata. This lets plugins such as
+`pii_guard` look up tool-result decisions in the scenario's temporary state.
+Each invocation starts with isolated state. HTTP and tick hooks receive no
+conversation ID.
+
 ```json
 {
   "request": {

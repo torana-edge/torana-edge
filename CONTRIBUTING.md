@@ -6,7 +6,7 @@ build below, then choose the guide for the part you want to change.
 ## Getting a build
 
 For the released binary, use the [quickstart](docs/QUICKSTART.md). To work on
-Torana itself, install Git and Go 1.26.6+, then build from source:
+Torana itself, install Git and Go 1.26.12+, then build from source:
 
 ```bash
 git clone https://github.com/torana-edge/torana-edge.git

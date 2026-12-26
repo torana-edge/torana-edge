@@ -2,8 +2,8 @@
 // for proxied requests, the live control-plane feed those numbers are streamed
 // to, and the OpenTelemetry exporter that publishes them.
 //
-// All counters are safe for concurrent use via sync/atomic; the per-plugin
-// savings map is mutex-guarded.
+// Independent counters use sync/atomic. Related prompt counters and per-plugin
+// maps are mutex-guarded.
 //
 // The doc was declared twice, here and in feed.go, and described only the cost
 // tracking — so `go doc` printed one of two identical half-truths depending on
@@ -38,6 +38,10 @@ type Stats struct {
 	TotalBytesOut  int64 `json:"total_bytes_out"`
 	TotalTokensIn  int64 `json:"total_tokens_in"`
 	TotalTokensOut int64 `json:"total_tokens_out"`
+	// TotalTokensIn retains each provider's native input convention. Full
+	// prompt totals count cache hits and writes exactly once across providers.
+	TotalPromptTokens       int64    `json:"total_prompt_tokens"`
+	PromptCacheReadFraction *float64 `json:"prompt_cache_read_fraction,omitempty"`
 	// Prompt-cache accounting: read = input tokens served from the provider's
 	// cache, write = tokens written to cache. Rates are provider/model-specific.
 	TotalCacheReadTokens       int64                       `json:"total_cache_read_tokens"`
@@ -65,8 +69,6 @@ type StatsTracker struct {
 	totalBytesOut              int64
 	totalTokensIn              int64
 	totalTokensOut             int64
-	totalCacheReadTokens       int64
-	totalCacheWriteTokens      int64
 	compactions                int64
 	bytesSaved                 int64
 	auditWriteFailures         int64
@@ -76,14 +78,18 @@ type StatsTracker struct {
 	estimatedTokensAvoided     int64
 	estimatedRewriteSpanTokens int64
 
-	mu                  sync.Mutex
-	perPlugin           map[string]*PluginSavings
-	pluginCounters      map[string]map[string]int64
-	estimatedGrossUSD   float64
-	estimatedNetUSD     float64
-	estimatedGrossCount int64
-	estimatedNetCount   int64
-	savingsUnavailable  map[string]int64
+	mu                    sync.Mutex
+	totalCacheReadTokens  int64
+	totalCacheWriteTokens int64
+	totalPromptTokens     int64
+	promptReadTokens      int64
+	perPlugin             map[string]*PluginSavings
+	pluginCounters        map[string]map[string]int64
+	estimatedGrossUSD     float64
+	estimatedNetUSD       float64
+	estimatedGrossCount   int64
+	estimatedNetCount     int64
+	savingsUnavailable    map[string]int64
 }
 
 // NewStatsTracker creates a zeroed StatsTracker.
@@ -113,14 +119,17 @@ func (s *StatsTracker) RecordTokens(in, out int64) {
 	}
 }
 
-// RecordCacheTokens accumulates provider-reported prompt-cache usage
-// (read = cache hits, write = cache creation). Zero counts are a no-op.
-func (s *StatsTracker) RecordCacheTokens(read, write int64) {
-	if read > 0 {
-		atomic.AddInt64(&s.totalCacheReadTokens, read)
-	}
-	if write > 0 {
-		atomic.AddInt64(&s.totalCacheWriteTokens, write)
+// RecordPromptUsage keeps the native cache counters for compatibility. Pair
+// reads with their full input at ingestion: a missing or overflowing total
+// must not count its cache hits against another request's prompt.
+func (s *StatsTracker) RecordPromptUsage(total, read, write int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.totalCacheReadTokens += max(read, 0)
+	s.totalCacheWriteTokens += max(write, 0)
+	if total > 0 && read >= 0 && read <= total {
+		s.totalPromptTokens += total
+		s.promptReadTokens += read
 	}
 }
 
@@ -246,8 +255,6 @@ func (s *StatsTracker) Snapshot() Stats {
 		TotalBytesOut:              atomic.LoadInt64(&s.totalBytesOut),
 		TotalTokensIn:              atomic.LoadInt64(&s.totalTokensIn),
 		TotalTokensOut:             atomic.LoadInt64(&s.totalTokensOut),
-		TotalCacheReadTokens:       atomic.LoadInt64(&s.totalCacheReadTokens),
-		TotalCacheWriteTokens:      atomic.LoadInt64(&s.totalCacheWriteTokens),
 		Compactions:                atomic.LoadInt64(&s.compactions),
 		BytesSaved:                 atomic.LoadInt64(&s.bytesSaved),
 		AuditWriteFailures:         atomic.LoadInt64(&s.auditWriteFailures),
@@ -259,6 +266,13 @@ func (s *StatsTracker) Snapshot() Stats {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	snap.TotalCacheReadTokens = s.totalCacheReadTokens
+	snap.TotalCacheWriteTokens = s.totalCacheWriteTokens
+	snap.TotalPromptTokens = s.totalPromptTokens
+	if s.totalPromptTokens > 0 {
+		fraction := float64(s.promptReadTokens) / float64(s.totalPromptTokens)
+		snap.PromptCacheReadFraction = &fraction
+	}
 	if s.estimatedGrossCount > 0 {
 		gross := s.estimatedGrossUSD
 		snap.EstimatedGrossUSD = &gross

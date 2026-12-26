@@ -1662,12 +1662,10 @@ func (pp *PluginPipeline) RunBeforeRequest(ctx context.Context, reqID uint64, ch
 	return out, err
 }
 
-// RunBeforeRequestTracked is RunBeforeRequest plus an explicit replacement
-// signal. The boolean is true only when a plugin returned an accepted request
-// replacement. Host callers use it to distinguish observational/pass-only
-// hooks from provider-visible request rewrites without comparing or
-// re-marshalling the whole request. Side effects and verdicts do not set it.
-func (pp *PluginPipeline) RunBeforeRequestTracked(ctx context.Context, reqID uint64, chat *engine.ChatRequest, rawHeaders map[string][]string) (*engine.ChatRequest, bool, error) {
+// RunBeforeRequestTracked also returns the names of plugins whose request
+// replacements were accepted, in hook order. Passes, side effects and
+// rejected replacements do not count. The names come from loaded manifests.
+func (pp *PluginPipeline) RunBeforeRequestTracked(ctx context.Context, reqID uint64, chat *engine.ChatRequest, rawHeaders map[string][]string) (*engine.ChatRequest, []string, error) {
 	pp.Acquire()
 	defer pp.Release()
 
@@ -1691,33 +1689,33 @@ func (pp *PluginPipeline) RunBeforeRequestTracked(ctx context.Context, reqID uin
 	// closed domain is a host-local failure, never a silent fact drop.
 	current, err := pbconv.ToPBChatRequestChecked(chat)
 	if err != nil {
-		return nil, false, fmt.Errorf("invalid engine request: %w", err)
+		return nil, nil, fmt.Errorf("invalid engine request: %w", err)
 	}
-	modified := false
+	var transformedBy []string
 	for _, lp := range pp.beforePlugins {
 		next, stop, err := pp.runBeforeRequestPlugin(ctx, reqID, lp, current, headers, acceptedTopo)
 		if err != nil {
-			return chat, false, err
+			return chat, nil, err
 		}
 		if next != nil {
 			current = next
-			modified = true
+			transformedBy = append(transformedBy, lp.manifest.Name)
 		}
 		if stop {
 			break
 		}
 	}
 
-	if !modified {
+	if len(transformedBy) == 0 {
 		// No plugin produced output — skip the pb round-trip entirely.
-		return chat, false, nil
+		return chat, nil, nil
 	}
 	chat, convErr := pbconv.FromPBChatRequest(current)
 	if convErr != nil {
 		// The replacement path's PB always passed SDK ValidateReplacement
 		// (or came from the checked boundary), so this is a defensive
 		// backstop.
-		return nil, false, fmt.Errorf("convert replacement: %w", convErr)
+		return nil, nil, fmt.Errorf("convert replacement: %w", convErr)
 	}
 	// The typed host-only TOPOLOGY facts survive the replacement: they are
 	// never in the ABI, so the plugin round-trip cannot carry them — the
@@ -1729,7 +1727,7 @@ func (pp *PluginPipeline) RunBeforeRequestTracked(ctx context.Context, reqID uin
 	chat.OpenAIVariant = accepted.OpenAIVariant
 	chat.ResponsesInstructions = accepted.ResponsesInstructions
 	chat.ResponsesInputLayout = accepted.ResponsesInputLayout
-	return chat, true, nil
+	return chat, transformedBy, nil
 }
 
 // runBeforeRequestPlugin dispatches ONE plugin's run_before_request hook with

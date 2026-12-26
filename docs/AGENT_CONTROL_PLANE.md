@@ -77,6 +77,14 @@ curl --fail-with-body --silent \
   "$TORANA_URL/_torana/api/v1/plugins" | jq
 ```
 
+Read aggregate [traffic statistics](CLI.md#inspect-first), including
+`total_prompt_tokens` and the optional `prompt_cache_read_fraction`:
+
+```bash
+curl --fail-with-body --silent \
+  "$TORANA_URL/_torana/api/v1/stats" | jq
+```
+
 Read recent request events:
 
 ```bash

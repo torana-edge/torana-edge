@@ -93,6 +93,7 @@ jobs:
           GOWORK: "off"
           RUSTUP_TOOLCHAIN: 1.85.1
           TORANA_RUST_CONFORMANCE: "1"
+          TORANA_SDK_REVISION: ${{ steps.sdk.outputs.revision }}
           TORANA_RUST_GUEST: /tmp/torana-rust-allhooks-target/wasm32-wasip1/debug/torana-rust-allhooks.wasm
         run: |
           go test ./internal/plugincmd \
@@ -117,7 +118,7 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         id: go
         with:
-          go-version: "1.26.6"
+          go-version-file: go.mod
       - name: Cache Wazero compilation
         # Per-shard namespace: each worker restores and saves the compiled
         # modules relevant to ITS shard. A shared key would let the fast
@@ -169,7 +170,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: "1.26.6"
+          go-version-file: go.mod
       - name: Verify the shard partition
         run: scripts/ci-shards.sh check
 
@@ -191,7 +192,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: "1.26.6"
+          go-version-file: go.mod
       - name: Build exactly this package's mapped fixtures
         run: make -j4 testdata-pkg PKG=${{ matrix.pkg }}
       - name: This package's strict suite must find every fixture it requests
@@ -214,7 +215,7 @@ jobs:
         run: node --test internal/controlplane/*_test.mjs
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: "1.26.6"
+          go-version-file: go.mod
       - name: POSIX shell syntax (Ubuntu /bin/sh is dash, not bash)
         run: dash -n scripts/ci-shards.sh scripts/testdata.sh scripts/fixtures-for-pkg.sh scripts/check-actions-pinned.sh
       - name: GitHub Actions use immutable commits
@@ -293,7 +294,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: "1.26.6"
+          go-version-file: go.mod
       - name: golangci-lint
         # Pinned: @latest on the v1 module path silently resolved to the last
         # v1 release, so a v2 release would have broken CI with no code change —

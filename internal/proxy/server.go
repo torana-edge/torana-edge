@@ -402,6 +402,8 @@ type reqState struct {
 	// as anonymous ToranaMeta keys, so an operator seeing a blocked request
 	// could not tell which plugin blocked it — the first question anyone asks.
 	VerdictPlugin string
+	// TransformedBy names accepted request rewrites for the in-memory feed.
+	TransformedBy []string
 	// RouteAttempted includes refused plugin route verdicts, which otherwise
 	// disappear behind the fail-open behavior of applyRoute.
 	RouteAttempted bool
@@ -1152,12 +1154,19 @@ func New(cfg Config) (*Server, error) {
 			if isResponsesPath {
 				responsesParent = responsesTurnParent(body)
 			}
-			var chat *engine.ChatRequest
-			if exchange != nil {
-				chat, err = bridge.ParseRequest(exchange.Client, body, strippedPath)
-			} else {
-				chat, err = fmt.Request.Unmarshal(body)
+			// Decode the same endpoint metadata on the initial request and
+			// when reparsing after removal of signed notices.
+			parseRequest := func(body []byte) (*engine.ChatRequest, error) {
+				if exchange != nil {
+					return bridge.ParseRequest(exchange.Client, body, strippedPath)
+				}
+				chat, err := fmt.Request.Unmarshal(body)
+				if err == nil && (clientFormat == gemini.FormatGemini || clientFormat == gemini.FormatCodeAssist) {
+					gemini.ApplyInferencePath(chat, strippedPath)
+				}
+				return chat, err
 			}
+			chat, err := parseRequest(body)
 			if err != nil {
 				if exchange != nil {
 					rejectBridgeRequest(req, exchange.Client, err)
@@ -1203,11 +1212,7 @@ func New(cfg Config) (*Server, error) {
 				}
 				if changed {
 					body = clean
-					if exchange != nil {
-						chat, err = bridge.ParseRequest(exchange.Client, body, strippedPath)
-					} else {
-						chat, err = fmt.Request.Unmarshal(body)
-					}
+					chat, err = parseRequest(body)
 					if err != nil {
 						rejectMalformed()
 						return
@@ -1355,7 +1360,7 @@ func New(cfg Config) (*Server, error) {
 				// header map is untrusted caller input; the pipeline
 				// snapshots and allowlists it. No pipeline-wide injection.
 				pluginCtx := context.WithValue(req.Context(), syntheticResponseScopeKey{}, syntheticResponseScope{format: fmt, request: chat})
-				modified, pluginChanged, err := pl.RunBeforeRequestTracked(pluginCtx, reqStateFrom(req.Context()).ID, chat, req.Header)
+				modified, transformedBy, err := pl.RunBeforeRequestTracked(pluginCtx, reqStateFrom(req.Context()).ID, chat, req.Header)
 				if err != nil {
 					// failure_mode: block, applied at the TRANSPORT boundary.
 					//
@@ -1388,12 +1393,13 @@ func New(cfg Config) (*Server, error) {
 					return
 				} else if modified != nil {
 					chat = modified
-					wireChanged = wireChanged || pluginChanged
-					if pluginChanged {
+					if len(transformedBy) > 0 {
+						wireChanged = true
 						// An accepted rewrite is not an HTTP block. Make it
 						// visible without inspecting or logging sensitive text.
 						// Explicit block/respond/route verdicts below take precedence.
 						rs.Verdict = "transform"
+						rs.TransformedBy = transformedBy
 					}
 				}
 				// Defense in depth: never let credentials linger in meta
@@ -2252,7 +2258,12 @@ func New(cfg Config) (*Server, error) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		b, _ := json.Marshal(s.stats)
+		// Keep state usage on the operator endpoints. The model-facing
+		// stats.get operation continues to receive only the traffic snapshot.
+		b, _ := json.Marshal(struct {
+			metrics.Stats
+			PluginState *pluginstate.Usage `json:"plugin_state,omitempty"`
+		}{Stats: s.stats.Snapshot(), PluginState: s.pluginState.Usage()})
 		w.Write(b)
 	})
 	// Usage data can reveal provider, model, and traffic information. Keep the
@@ -3252,12 +3263,12 @@ func New(cfg Config) (*Server, error) {
 
 		s.recordCompactionReports(rs)
 		s.stats.RecordRequest(tr.bytesRead, tw.bytesWritten)
+		canonicalInput, _ := rs.canonicalInputTokens()
 		s.stats.RecordTokens(int64(rs.UsageIn), int64(rs.UsageOut))
-		s.stats.RecordCacheTokens(int64(rs.UsageCacheRead), int64(rs.UsageCacheWrite))
+		s.stats.RecordPromptUsage(int64(canonicalInput), int64(rs.UsageCacheRead), int64(rs.UsageCacheWrite))
 		// Record the conversation here rather than in the Rewrite hook: the
 		// provider's cache token counts only exist once the response has been
 		// read, and they are the ground truth for whether a prefix was warm.
-		canonicalInput, _ := rs.canonicalInputTokens()
 		s.conversations.Observe(conversation.Observation{
 			ID:             rs.ConversationID,
 			CachePrefixKey: rs.CachePrefixKey,
@@ -3284,6 +3295,10 @@ func New(cfg Config) (*Server, error) {
 			invokedPlugins = rs.Pipeline.InvokedPlugins(rs.ID)
 		}
 		if rs.Intercepted {
+			var transformedBy []string
+			if rs.Verdict == "transform" {
+				transformedBy = rs.TransformedBy
+			}
 			s.feed.Add(metrics.RequestEvent{
 				ConversationID:   rs.ConversationID,
 				Timestamp:        rs.Start.UTC().Format(time.RFC3339Nano),
@@ -3302,6 +3317,7 @@ func New(cfg Config) (*Server, error) {
 				PluginFailure:    rs.PluginFailure,
 				ErrorCode:        rs.AuditErrorCode,
 				Plugins:          invokedPlugins,
+				TransformedBy:    transformedBy,
 			})
 		}
 		if debugEnabled() {

@@ -65,6 +65,54 @@ func statsSnapshot(t *testing.T, proxyURL string) map[string]any {
 	return m
 }
 
+func TestMixedProviderPromptStats(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			io.WriteString(w, `{"model":"sample","choices":[],"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":64}}}`)
+		case "/v1/messages":
+			io.WriteString(w, `{"model":"sample","content":[],"usage":{"input_tokens":36,"cache_read_input_tokens":64}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	cfg := testProviderConfig(upstream.URL, "oa", "openai")
+	cfg.Providers["an"] = provider.Provider{URL: upstream.URL, Format: "anthropic"}
+	srv, err := New(Config{Providers: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown(context.Background())
+	proxy := httptest.NewServer(srv.Handler())
+	defer proxy.Close()
+
+	for _, route := range []string{"oa/v1/chat/completions", "an/v1/messages", "oa/v1/chat/completions", "an/v1/messages", "oa/v1/chat/completions"} {
+		resp, err := http.Post(proxy.URL+"/provider/"+route, "application/json",
+			strings.NewReader(`{"model":"sample","max_tokens":10,"messages":[{"role":"user","content":"test"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status=%d body=%s err=%v", route, resp.StatusCode, body, err)
+		}
+	}
+	stats := statsSnapshot(t, proxy.URL+"/_torana/api/v1")
+	if stats["total_tokens_in"] != float64(372) || stats["total_cache_read_tokens"] != float64(320) {
+		t.Fatalf("provider-native counts changed: %v", stats)
+	}
+	var feedInput int64
+	for _, event := range srv.feed.Snapshot() {
+		feedInput += event.TokensIn
+	}
+	if feedInput != 500 || stats["total_prompt_tokens"] != float64(feedInput) || stats["prompt_cache_read_fraction"] != 0.64 {
+		t.Fatalf("expected 500 total prompt tokens and 64%% cache reads: feed=%d stats=%v", feedInput, stats)
+	}
+}
+
 const openaiUsageSSE = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 	"data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 	"data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n" +

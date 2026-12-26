@@ -29,6 +29,14 @@ type scenarioServices struct {
 	Model map[string][]scenarioModelFixture `json:"model,omitempty"`
 }
 
+// A scenario represents one inference in its own temporary state store.
+// HTTP and tick hooks have no conversation binding.
+type scenarioConversationKey struct{}
+
+func scenarioInferenceContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scenarioConversationKey{}, "plugin-test")
+}
+
 type scenarioCacheServices struct {
 	Private map[string]string `json:"private,omitempty"`
 	Shared  map[string]string `json:"shared,omitempty"`
@@ -227,6 +235,13 @@ func buildScenarioRuntime(ctx context.Context, bundle *plugin.PluginBundle, serv
 	}
 
 	rt := wasm.NewRuntimeWithCache(ctx, store)
+	rt.ExecutionInfoFunc = func(ctx context.Context) *pbv1.ExecutionInfo {
+		id, ok := ctx.Value(scenarioConversationKey{}).(string)
+		if !ok {
+			return nil
+		}
+		return &pbv1.ExecutionInfo{ConversationId: &id}
+	}
 	rt.StateGetFunc, rt.StateSetFunc, rt.StateKeysFunc = state.Get, state.Set, state.Keys
 	rt.StateDeleteFunc, rt.StateGetVersionedFunc = state.Delete, state.GetVersioned
 	rt.StateCompareAndSetFunc, rt.StateCompareAndDeleteFunc, rt.StateScanFunc = state.CompareAndSet, state.CompareAndDelete, state.Scan

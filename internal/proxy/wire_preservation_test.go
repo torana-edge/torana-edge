@@ -113,6 +113,15 @@ func TestUnchangedInferenceRequestPreservesProviderWire(t *testing.T) {
 			if !bytes.Equal(got, []byte(row.body)) {
 				t.Fatalf("upstream body changed\n got: %q\nwant: %q", got, row.body)
 			}
+			if row.format == "gemini" || row.format == "gemini-codeassist" {
+				want := "test" // URL model from inferenceTestPath
+				if row.format == "gemini-codeassist" {
+					want = "gemini-x" // outer envelope
+				}
+				if events := srv.feed.Snapshot(); len(events) != 1 || events[0].RequestedModel != want {
+					t.Fatalf("feed = %+v, want requested model %q", events, want)
+				}
+			}
 		})
 	}
 }

@@ -31,6 +31,25 @@ func serviceBundle() *plugin.PluginBundle {
 	}}
 }
 
+func TestScenarioConversationOnlyOnInference(t *testing.T) {
+	ctx := t.Context()
+	rt, _, finish, err := buildScenarioRuntime(ctx, serviceBundle(), nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := finish(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if got := rt.ExecutionInfoFunc(ctx).GetConversationId(); got != "" {
+		t.Fatalf("unscoped hook got a conversation ID: %q", got)
+	}
+	if got := rt.ExecutionInfoFunc(scenarioInferenceContext(ctx)).GetConversationId(); got != "plugin-test" {
+		t.Fatalf("missing scenario conversation: %q", got)
+	}
+}
+
 func TestScenarioServicesMatchingFIFO(t *testing.T) {
 	req := &pbv1.OutboundHTTPRequestArgs{Endpoint: "api", Method: "POST", Path: "/check", Body: []byte("raw bytes")}
 	resp := &pbv1.OutboundHTTPResponse{Status: 204}

@@ -11,6 +11,31 @@ import (
 	"github.com/torana-edge/torana-edge/internal/engine/pbconv"
 )
 
+func TestApplyInferencePath(t *testing.T) {
+	for _, tc := range []struct {
+		path, model         string
+		wrapped, stream, ok bool
+	}{
+		{"/v1beta/models/fast-model:generateContent", "fast-model", false, false, true},
+		{"/v1/projects/p/locations/global/publishers/google/models/flash-2.0:streamGenerateContent/", "flash-2.0", false, true, true},
+		{"/v1internal:streamGenerateContent", "envelope", true, true, true},
+		{"/models/ignored:generateContent", "envelope", true, false, true},
+		{"/models/:generateContent", "gemini", false, false, false},
+		{"/models/foo/bar:generateContent", "gemini", false, false, false},
+		{"/custom:streamGenerateContent", "gemini", false, true, false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			chat := &engine.ChatRequest{CodeAssist: tc.wrapped, Model: "gemini"}
+			if tc.wrapped {
+				chat.Model = "envelope"
+			}
+			if ok := ApplyInferencePath(chat, tc.path); ok != tc.ok || chat.Model != tc.model || chat.Stream != tc.stream {
+				t.Fatalf("ok=%t model=%q stream=%t, want %t %q %t", ok, chat.Model, chat.Stream, tc.ok, tc.model, tc.stream)
+			}
+		})
+	}
+}
+
 // Ordered-body test helpers (engine.Message).
 
 func textOf(m engine.Message) string { return m.Text() }

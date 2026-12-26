@@ -36,6 +36,25 @@ database for diagnosis, repair or restore it from a known good copy, and then
 start Torana again. Removing it deliberately resets plugin state; do that
 only when losing that state is acceptable.
 
+### Checking state usage
+
+Open **Traffic → Plugin state** or run `torana stats | jq '.plugin_state'`.
+The dashboard shows **Near limit** at 80% of either quota and **At limit**
+when either is full. A plugin that needs to write new state can fail at
+capacity. A plugin configured to block on failure may then stop the request.
+
+- `total_bytes` counts key and value bytes across all plugins and reserved
+  host data. Compare it with `max_total_bytes` (32 MiB by default). The
+  database file also contains storage overhead. Each individual value has a
+  separate `max_value_bytes` limit (256 KiB by default).
+- `highest_key_count` is the largest current key count for any plugin.
+  Compare it with `max_keys_per_plugin` (10,000 by default). If plugins hold
+  keys, `plugin_with_most_keys` names one of them, breaking ties alphabetically.
+
+The summary omits stored keys, values and host namespace names. Restarting
+Torana retains this state. Review the plugin's retention behavior before
+changing or removing any state.
+
 ## Installing
 
 Examples use `torana` on PATH; use `./torana` from a source checkout.
@@ -85,12 +104,13 @@ torana plugin build ./my-rust-plugin
 torana plugin install ./my-rust-plugin
 ```
 
-`torana plugin new my-plugin --language rust` pins a published SDK crate in
-the generated `Cargo.toml`; the Go scaffold uses the same SDK release. Torana
-selects that starting version from the SDK dependency in its own build, so the
-example does not go stale when Torana upgrades. Commit the `Cargo.lock`
-produced by the first Cargo build. Existing plugins do not need to match that
-scaffold version exactly; the host checks their ABI and requested capabilities.
+`torana plugin new my-plugin --language rust` pins the same SDK release
+as the Go scaffold. For SDK v0.7.2, Cargo fetches the exact
+[release commit](https://github.com/torana-edge/torana-plugin-sdk/commit/c07c823029a5a7f8c07e330181c52a4f844f585e)
+from GitHub and checks its package version. The initial crates.io upload
+failed. Other versions use crates.io. Commit the `Cargo.lock` produced by
+the first Cargo build. The host checks the ABI and requested capabilities
+of existing plugins independently of the scaffold version.
 
 Cargo may execute native `build.rs` programs while compiling—before a WASM
 digest exists to approve. Torana therefore refuses one-step installation of a

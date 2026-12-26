@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/torana-edge/torana-edge/internal/engine"
 	"github.com/torana-edge/torana-edge/internal/engine/pbconv"
@@ -61,6 +62,27 @@ func init() {
 // It is shared by both formats; the Code Assist envelope is detected on the wire
 // and round-tripped via ProviderExtensions, independent of the format name.
 type Adapter struct{}
+
+// ApplyInferencePath completes the body-only decode for an inference endpoint.
+// Code Assist carries its model in the envelope. Bare Gemini names it in the
+// URL. Native routes can keep the adapter fallback on a nonstandard path,
+// while a bridge needs an explicit model to project into another protocol.
+func ApplyInferencePath(chat *engine.ChatRequest, path string) bool {
+	chat.Stream = strings.HasSuffix(strings.TrimSuffix(path, "/"), ":streamGenerateContent")
+	if chat.CodeAssist {
+		return true
+	}
+	prefix, _, ok := strings.Cut(path, ":")
+	if !ok {
+		return false
+	}
+	_, name, ok := strings.Cut(prefix, "/models/")
+	if !ok || name == "" || strings.Contains(name, "/") {
+		return false
+	}
+	chat.Model = name
+	return true
+}
 
 // The Code Assist envelope is PROVIDER-VISIBLE (checkpoint revision 4,
 // class A): provider_extensions_json holds the original wire object with

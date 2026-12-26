@@ -135,6 +135,12 @@ func sdkVersionFromBuildInfo(info *debug.BuildInfo) (string, error) {
 }
 
 func scaffoldRustSDKDependency(version string) string {
+	// The v0.7.2 GitHub release is available, but its crates.io upload failed.
+	// Pin its commit and verify the package version. No floating Git references
+	// or network-dependent fallback, and other releases still use crates.io.
+	if version == "v0.7.2" {
+		return `torana-plugin-sdk = { version = "=0.7.2", git = "https://github.com/torana-edge/torana-plugin-sdk", rev = "c07c823029a5a7f8c07e330181c52a4f844f585e" }`
+	}
 	return fmt.Sprintf(`torana-plugin-sdk = "=%s"`, strings.TrimPrefix(version, "v"))
 }
 
