@@ -94,7 +94,7 @@
       <div class="section-header">
         <div>
           <h2 id="trafficTitle" class="section-title">Traffic at a glance.</h2>
-          <div class="section-desc">Process-local counters, cleared when Torana restarts. Prompts, responses, headers, and tool arguments are not stored here. Cost &amp; FinOps analytics are provided by plugins.</div>
+          <div class="section-desc">Traffic counters reset when Torana restarts. Plugin state persists across restarts. Prompts, responses, headers, and tool arguments are not shown here.</div>
         </div>
         <button class="btn btn-ghost" type="button" onclick="fetchStats()">↻ Refresh</button>
       </div>
@@ -123,6 +123,12 @@
       </div>
 
       <div id="finopsNote" class="info-note" hidden></div>
+
+      <div class="info-note">
+        <strong>Plugin state</strong>
+        <span id="statePressure" role="status"></span>
+        <div id="stateUsage">Checking usage…</div>
+      </div>
 
       <div class="subhead">Plugin activity</div>
       <div class="table-container">
@@ -1267,6 +1273,7 @@
       const bi = data.total_bytes_in || 0, bo = data.total_bytes_out || 0;
       document.getElementById('statWireBytes').textContent = formatBytes(bi + bo);
       document.getElementById('statWireSub').textContent = `In: ${formatBytes(bi)} | Out: ${formatBytes(bo)}`;
+      renderStateUsage(data.plugin_state);
 
       // FinOps-is-a-plugin note: link any serving plugin.
       const serving = allPlugins.filter(p => p.serves_http && pipelineOrder.includes(p.name));
@@ -1289,6 +1296,23 @@
             <td>${(per[n].compactions || 0).toLocaleString()}</td>
             <td>${formatBytes(per[n].bytes_saved || 0)}</td>
           </tr>`).join('');
+    }
+
+    function renderStateUsage(state) {
+      const usage = document.getElementById('stateUsage');
+      const pressure = document.getElementById('statePressure');
+      const ratio = state ? Math.max(state.total_bytes / state.max_total_bytes, state.highest_key_count / state.max_keys_per_plugin) : 0;
+      pressure.textContent = ratio >= 1 ? 'At limit' : ratio >= 0.8 ? 'Near limit' : '';
+      pressure.className = ratio >= 1 ? 'status-pill badge-5xx' : ratio >= 0.8 ? 'status-pill badge-4xx' : '';
+      if (!state) {
+        usage.textContent = 'Usage unavailable.';
+        return;
+      }
+      const shared = `${state.total_bytes.toLocaleString()} of ${state.max_total_bytes.toLocaleString()} shared bytes used.`;
+      const keys = state.plugin_with_most_keys
+        ? `Most keys held by ${state.plugin_with_most_keys} (${state.highest_key_count.toLocaleString()} of ${state.max_keys_per_plugin.toLocaleString()}).`
+        : 'No plugin keys in use.';
+      usage.textContent = `${shared} ${keys}`;
     }
 
     // ---- Live feed (SSE) ----

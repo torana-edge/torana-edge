@@ -142,6 +142,11 @@ cache, use `prompt_cache_read_fraction` (0 to 1). Torana omits this field when
 there are no usable prompt tokens. Missing usage, overflowing totals and
 reports with more cache reads than prompt tokens do not enter this fraction.
 
+Run `torana stats | jq '.plugin_state'` to check current
+[plugin state limits](PLUGINS.md#checking-state-usage). This snapshot includes
+shared bytes used and the highest per-plugin key count. It survives a restart
+along with the underlying state. The field is absent if usage is unavailable.
+
 `feed` returns the latest 200 request-metadata events held in memory. It is
 bounded, contains no prompt or response bodies, and resets on restart. Use
 `torana feed --follow` for a live, tail-like stream. Torana does not store a

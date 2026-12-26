@@ -2258,7 +2258,12 @@ func New(cfg Config) (*Server, error) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		b, _ := json.Marshal(s.stats)
+		// Keep state usage on the operator endpoints. The model-facing
+		// stats.get operation continues to receive only the traffic snapshot.
+		b, _ := json.Marshal(struct {
+			metrics.Stats
+			PluginState *pluginstate.Usage `json:"plugin_state,omitempty"`
+		}{Stats: s.stats.Snapshot(), PluginState: s.pluginState.Usage()})
 		w.Write(b)
 	})
 	// Usage data can reveal provider, model, and traffic information. Keep the

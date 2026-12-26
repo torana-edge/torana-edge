@@ -35,6 +35,21 @@ test('cache share distinguishes missing input from a measured zero', () => {
   assert.equal(render({total_prompt_tokens: 10, prompt_cache_read_fraction: 0}).statCacheHitRatio.textContent, '0.0%');
 });
 
+test('plugin state shows shared usage and warns for either limit', () => {
+  const {context, nodes} = dashboard();
+  const state = {total_bytes: 80, max_total_bytes: 100, highest_key_count: 0, max_keys_per_plugin: 10};
+  context.renderStats({plugin_state: state});
+  assert.equal(nodes.statePressure.textContent, 'Near limit');
+  assert.match(nodes.stateUsage.textContent, /80 of 100 shared bytes used.*No plugin keys/);
+  context.renderStats({plugin_state: {...state, total_bytes: 20, highest_key_count: 10, plugin_with_most_keys: 'guard<test>'}});
+  assert.equal(nodes.statePressure.textContent, 'At limit');
+  assert.match(nodes.stateUsage.textContent, /guard<test> \(10 of 10\)/);
+  assert.equal(nodes.stateUsage.innerHTML, undefined);
+  context.renderStats({});
+  assert.equal(nodes.stateUsage.textContent, 'Usage unavailable.');
+  assert.equal(nodes.statePressure.textContent, '');
+});
+
 test('feed lists only transforming plugins in order and treats names as text', () => {
   const {context, nodes} = dashboard();
   context.addFeedEvent({
