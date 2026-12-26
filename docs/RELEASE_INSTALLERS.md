@@ -122,6 +122,13 @@ your user Environment Variables on Windows, then open a new terminal.
    default command. A prerelease alone does not satisfy this latest-release
    check. Check missing-release and checksum failures preserve a previous
    install. Do not continue website activation if any of these checks fails.
+
+   After verifying provenance for a stable release, run
+   `gh workflow run verify-installers.yml --ref vX.Y.Z` with the published tag.
+   Confirm the three jobs each ran and passed. The read-only workflow uses
+   fresh directories on Linux, macOS and Windows. It compares pinned and latest
+   binaries and runs each native executable to check its version. The runner
+   architecture determines native coverage.
 5. **Only after steps 1–4 pass**, make a separate website PR copying the
    reviewed, tagged `scripts/install.sh` and `scripts/install.ps1` bytes to the
    static routes `/install.sh` and `/install.ps1` on torana.sh. Record the Edge
