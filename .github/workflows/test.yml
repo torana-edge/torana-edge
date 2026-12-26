@@ -93,6 +93,7 @@ jobs:
           GOWORK: "off"
           RUSTUP_TOOLCHAIN: 1.85.1
           TORANA_RUST_CONFORMANCE: "1"
+          TORANA_SDK_REVISION: ${{ steps.sdk.outputs.revision }}
           TORANA_RUST_GUEST: /tmp/torana-rust-allhooks-target/wasm32-wasip1/debug/torana-rust-allhooks.wasm
         run: |
           go test ./internal/plugincmd \

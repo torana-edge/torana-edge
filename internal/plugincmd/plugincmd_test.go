@@ -153,6 +153,20 @@ func TestRustScaffoldUsesTypedHookInNativeUnitTest(t *testing.T) {
 	}
 }
 
+func TestRustScaffoldDependencySource(t *testing.T) {
+	for _, version := range []string{"0.7.1", "0.7.3"} {
+		if got := scaffoldRustSDKDependency("v" + version); got != `torana-plugin-sdk = "=`+version+`"` {
+			t.Fatalf("unexpected registry pin: %s", got)
+		}
+	}
+	dep := scaffoldRustSDKDependency("v0.7.2")
+	for _, want := range []string{`version = "=0.7.2"`, `git = "https://github.com/torana-edge/torana-plugin-sdk"`, `rev = "c07c823029a5a7f8c07e330181c52a4f844f585e"`} {
+		if !strings.Contains(dep, want) {
+			t.Fatalf("missing exact release pin %q in %s", want, dep)
+		}
+	}
+}
+
 func TestRustScaffoldFirstRunAgainstStagedSDK(t *testing.T) {
 	sdkRoot := os.Getenv("TORANA_SDK_DIR")
 	if sdkRoot == "" {
@@ -417,6 +431,17 @@ func TestRustScaffoldFirstRunAgainstPinnedSDK(t *testing.T) {
 		cmd.Env = append(os.Environ(), "CARGO_TARGET_DIR="+filepath.Join(dir, "target"))
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("pinned scaffold cargo %s: %v\n%s", strings.Join(args, " "), err, output)
+		}
+	}
+	// Compare the commit Cargo actually resolved with the Go module origin
+	// that CI used to build the all-hooks guest.
+	if rev := os.Getenv("TORANA_SDK_REVISION"); rev != "" && requireVersionFromGoMod(t, "../../go.mod", sdkModulePath) == "v0.7.2" {
+		lock, err := os.ReadFile(filepath.Join(dir, "Cargo.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(lock), "git+https://github.com/torana-edge/torana-plugin-sdk?rev="+rev+"#"+rev) {
+			t.Fatalf("Rust SDK source does not match Go module origin %s", rev)
 		}
 	}
 }
