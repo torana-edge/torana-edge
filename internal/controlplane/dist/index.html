@@ -672,6 +672,8 @@
         : '';
       const accepted = await ToranaApproval.confirm({name: approvalKey, digest: p.digest,
         permissions: selected, permissionDetails: p.permission_details, failureMode, requirements, conflicts,
+        modelDestinations: Object.fromEntries(Object.entries(modelServices).map(([slot, binding]) =>
+          [slot, ToranaApproval.modelDestination(binding, settingsCfg?.providers)])),
         resources: {credentials, files, http_endpoints: httpEndpoints, model_services: modelServices,
           pricing_resources: pricingResources, prompt_cache_policies: promptCachePolicies}});
       if (!accepted) return false;
@@ -810,14 +812,12 @@
 	function addCachePolicyModelRow(button) {
 	  button.closest('[data-cache-policy]').querySelector('.cache-policy-models').insertAdjacentHTML('beforeend', cachePolicyModelFields({}));
 	}
-	function syncModelBindingSummary(select) {
-	  const option = select.selectedOptions[0];
-	  const summary = select.closest('[data-model-service]').querySelector('.model-binding-summary');
-	  if (!option || !option.value) {
-		summary.textContent = 'Choose a provider already configured in Settings.';
-		return;
-	  }
-	  summary.textContent = `Torana will use ${option.dataset.model ? `model ${option.dataset.model}` : "the provider's model"} and derive the inference path from ${option.dataset.format || 'its configured format'}.`;
+	function syncModelBindingSummary(input) {
+	  const row = input.closest('[data-model-service]');
+	  row.querySelector('.model-binding-summary').textContent = ToranaApproval.modelDestination({
+		provider: row.querySelector('.model-binding-provider').value,
+		model: row.querySelector('.model-binding-model').value
+	  }, settingsCfg?.providers);
 	}
     function renderPluginDetail(name) {
       const cont = document.getElementById('pluginDetail');
@@ -888,18 +888,17 @@
 	  const modelRows = (p.model_services || []).map(declaration => {
 		const existing = approvedModels[declaration.name] || {};
 		const enabled = Boolean(approvedModels[declaration.name]) || declaration.required;
-		const providerOptions = eligibleProviders.map(([providerName, provider]) => `<option value="${escAttr(providerName)}" data-format="${escAttr(provider.format)}" data-model="${escAttr(provider.default_model || '')}" ${providerName === existing.provider ? 'selected' : ''}>${escHtml(providerName)} — ${escHtml(provider.format)}</option>`).join('');
-		const selectedProvider = configuredProviders[existing.provider] || {};
-		const providerSummary = existing.provider ? `Torana will use ${selectedProvider.default_model ? `model ${selectedProvider.default_model}` : 'the provider\'s model'} and derive the inference path from ${selectedProvider.format || 'its configured format'}.` : 'Choose a provider already configured in Settings.';
+		const providerOptions = eligibleProviders.map(([providerName, provider]) => `<option value="${escAttr(providerName)}" ${providerName === existing.provider ? 'selected' : ''}>${escHtml(providerName)} — ${escHtml(provider.format)}</option>`).join('');
+		const providerSummary = ToranaApproval.modelDestination(existing, configuredProviders);
 		return `<div class="info-note" data-model-service="${escAttr(declaration.name)}">
 		  <label class="checkbox-row"><input type="checkbox" class="model-binding-enabled" ${enabled ? 'checked' : ''} ${declaration.required ? 'disabled' : ''}> <code>${escHtml(declaration.name)}</code>${declaration.required ? ' (required)' : ''}</label>
 		  <div class="hint">${escHtml(declaration.description || '')}. The plugin sees only this logical name; Torana owns the provider, model, credential, path, and budgets.</div>
 		  <div class="form-grid">
 			<label class="field"><span>Provider</span><select class="input model-binding-provider" onchange="syncModelBindingSummary(this)"><option value="">Choose a configured provider</option>${providerOptions}${existing.provider && !configuredProviders[existing.provider] ? `<option selected value="${escAttr(existing.provider)}">${escHtml(existing.provider)} — unavailable</option>` : ''}</select><span class="hint">Only providers with a known API format and host-owned or no authentication are shown.</span></label>
-			<div class="field"><span>How Torana will call it</span><span class="hint model-binding-summary">${escHtml(providerSummary)}</span>${eligibleProviders.length ? '' : '<span class="hint">Register your model server first: <a href="#settings">open Settings</a> and choose Add provider. For an OpenAI-compatible local server, enter its URL, select format openai and No authentication, then Save settings. Return here to choose it. Plugins cannot use harness credentials.</span>'}</div>
+			<div class="field"><span>Current destination</span><span class="hint model-binding-summary" aria-live="polite">${escHtml(providerSummary)}</span>${eligibleProviders.length ? '' : '<span class="hint">Register your model server first: <a href="#settings">open Settings</a> and choose Add provider. For an OpenAI-compatible local server, enter its URL, select format openai and No authentication, then Save settings. Return here to choose it. Plugins cannot use harness credentials.</span>'}</div>
 		  </div>
 		  <details class="advanced-settings"><summary>Advanced model settings</summary><div class="form-grid">
-			<label class="field"><span>Model override</span><input class="input model-binding-model" value="${escAttr(existing.model || '')}" placeholder="optional"><span class="hint">Usually inherited from the provider. Single-model local servers can leave it blank.</span></label>
+			<label class="field"><span>Model override</span><input class="input model-binding-model" oninput="syncModelBindingSummary(this)" value="${escAttr(existing.model || '')}" placeholder="optional"><span class="hint">Usually inherited from the provider. Single-model local servers can leave it blank.</span></label>
 			<label class="field"><span>Inference path override</span><input class="input model-binding-path" value="${escAttr(existing.path || '')}" placeholder="derived automatically"><span class="hint">Usually derived from the provider format. Use only for a custom endpoint.</span></label>
 			<label class="field"><span>Timeout ms</span><input class="input model-binding-timeout" type="number" min="1" value="${escAttr(existing.timeout_ms || declaration.timeout_ms || 30000)}"><span class="hint">Maximum time Torana waits for one model call.</span></label>
 			<label class="field"><span>Max output tokens / call</span><input class="input model-binding-tokens" type="number" min="1" value="${escAttr(existing.max_tokens || declaration.max_tokens || '')}"><span class="hint">Hard ceiling on the model's answer for each plugin call.</span></label>
@@ -936,7 +935,15 @@
 	  const resourceReview = credentialRows || httpRows || fileRows || modelRows || pricingRows || cachePolicyRows ? `<fieldset class="permission-review" id="pluginResourceReview">
         <legend>Resource bindings and limits</legend>
 		<div class="section-desc">Capabilities authorize kinds of operations. These bindings authorize the specific credentials, endpoints, files, model services, pricing data, and prompt-cache policies the plugin may use, within operator-owned budgets.</div>
-		${credentialRows}${httpRows}${fileRows}${modelRows}${pricingRows}${cachePolicyRows}
+		${credentialRows}${httpRows}${fileRows}
+		${modelRows ? `<div class="info-note">
+		  <strong>Model data sharing</strong>
+		  <p>${escHtml(ToranaApproval.modelSharing)}</p>
+		  <details><summary>Example from Torana’s compactor</summary>
+			The maintained compactor can send an eligible tool result and excerpts from up to five recent user or assistant messages (up to 500 source bytes each). Its tool output limit applies only to the result. Other plugins can choose different content.
+		  </details>
+		</div>` : ''}
+		${modelRows}${pricingRows}${cachePolicyRows}
       </fieldset>` : '<div id="pluginResourceReview"></div>';
       const requirements = (p.requires_upstream || []).map(id => `<code>${escHtml(id)}</code>`).join(', ');
       const conflicts = (p.conflicts_with || []).map(id => `<code>${escHtml(id)}</code>`).join(', ');
