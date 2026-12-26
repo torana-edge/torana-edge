@@ -334,7 +334,7 @@ anchor: verify the publisher and provenance yourself.
 
 Repository URLs and local directories still build source, using the plugin’s
 required toolchain. An existing local path takes precedence over a catalogue
-name. For maintained Go source, install Git and Go 1.26.6+; Rust source must be
+name. For maintained Go source, install Git and Go 1.26.12+; Rust source must be
 cloned, reviewed and built locally.
 `plugin status` and the commands below inspect or change the running instance,
 which may use a different plugin directory. `plugin status` reports that
