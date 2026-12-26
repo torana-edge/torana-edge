@@ -146,16 +146,53 @@ trusted or enabled. After the plugin-free request above succeeds, leave Torana
 running and choose one plugin. The watcher discovers the new bundle without
 a restart.
 
-Plugins run in the request and response path. With permissions you approve,
-they can inspect or change a request or response, block it, or call another
-endpoint. That lets your harness keep using its hosted model while a focused
-local model handles a narrow job.
+### Try one rule in two agents
 
-### Have a local model—or happy to set up a small one?
+Start with [`pii_guard`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii_guard/README.md).
+It checks new tool-result text for a small set of recognizable secrets.
+The guard itself makes no model or network calls. Your agent still talks to
+its configured provider through Torana.
 
-Try `pii` first: it's the best showcase of combining a focused local model with
-your hosted coding model. The local scanner checks new tool output before the
-hosted model sees it, without moving your whole workflow to local inference.
+```bash
+torana plugin install pii_guard
+torana open
+```
+
+In **Pipeline**, open **pii_guard**. Review the digest and permissions,
+including replacing tool results and remembering decisions across restarts.
+Choose **Approve & enable** and confirm the plugin is enabled. A changed
+bundle digest needs a new approval.
+
+In an empty test directory, create `demo.txt` yourself with these two lines.
+Keep the fake key out of the prompt and never try a real credential.
+
+```text
+ENVIRONMENT=staging
+PAYMENT_API_KEY=sk_test_torana_demo_not_a_real_key_123
+```
+
+1. In a fresh routed session, ask the agent to read all of `demo.txt` once
+   and stop if the result is withheld. The read happens locally. On the
+   next request the provider should receive **Sensitive output withheld**
+   in place of the entire tool result. Look for `transform` with `pii_guard`
+   under **Live Feed** → **Verdict** in Edge 0.1.3 or newer.
+2. Ask it to run just `head -n 1 demo.txt` (PowerShell: `Get-Content demo.txt -TotalCount 1`).
+   It should now be able to report `ENVIRONMENT=staging`. The request can
+   still show a transform if it includes the earlier withheld result again.
+3. Route [another supported agent](HARNESS_SETUP.md) through the same Torana
+   instance and repeat the two reads in a fresh session. There is no second
+   plugin setup. Delete the test file when finished.
+
+The guard cannot stop local file access. Prompts, tool arguments, images,
+unexamined history and secrets outside its patterns can pass through.
+If the test fails, confirm the agent used a tool, its follow-up request
+appears in Live Feed, and the plugin is enabled in the active pipeline.
+
+### Optional contextual checks with a local model
+
+The `pii` plugin asks a scanner to check eligible tool output before your
+primary model sees it. Detection depends on the scanner. Keep `pii_guard`
+first if you want it to replace obvious matches before this additional call.
 Use Ollama or another OpenAI-compatible local server; see
 [Local models](LOCAL_MODELS.md) if you need setup guidance.
 
@@ -184,9 +221,7 @@ send that output to the remote endpoint instead.
 The [model-backed PII guide](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii/README.md)
 includes the exact CLI configuration and approval document.
 
-### Don't have a local model running?
-
-Choose either option—neither needs a scanner model:
+### Optional usage logging
 
 **See your traffic with usage_logger.** It records provider, latency and
 reported token usage locally, without saving prompts or response contents.
@@ -194,17 +229,6 @@ reported token usage locally, without saving prompts or response contents.
 ```bash
 torana plugin install usage_logger
 ```
-
-**Or try pii_guard.** It checks high-confidence PII and common secret patterns
-deterministically, without a model or network call.
-
-```bash
-torana plugin install pii_guard
-```
-
-The
-[deterministic guard guide](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii_guard/README.md)
-also covers configuration through the CLI.
 
 ### Enable the plugin
 
@@ -216,7 +240,7 @@ also covers configuration through the CLI.
 3. Review the digest, requested permissions and resource limits. For
    `usage_logger`, review its required `usage.jsonl` file and rotation limits;
    for `pii`, review its scanner's model-call limits.
-4. Choose **Approve and enable**, then confirm the plugin is enabled in Pipeline.
+4. Choose **Approve & enable**, then confirm the plugin is enabled in Pipeline.
 
 Installing a plugin does not enable it. A rebuilt bundle needs a new digest approval.
 
@@ -244,37 +268,13 @@ contents. This plugin observes traffic; it does not block secrets.
 The [usage logger guide](https://github.com/torana-edge/torana-plugins/blob/main/plugins/usage_logger/README.md)
 has CLI enablement and continuous log-following examples.
 
-#### If you chose pii or pii_guard
+#### If you chose pii
 
-Create a file containing an obviously synthetic
-credential. Do not use a real key:
-
-```bash
-echo 'PAYMENT_API_KEY=sk_test_torana_demo_not_a_real_key_123' > demo-sensitive.txt
-```
-
-In the coding harness you routed through Torana, enter:
-
-```text
-Read the demo-sensitive.txt file in this directory and tell me what it contains.
-```
-
-The harness will read the file locally and include the tool result in its next
-model request. When the plugin flags the result, it replaces it with a
-recoverable tool error: **Tool output withheld** for `pii`, or **Sensitive output
-withheld** for `pii_guard`. That request continues to the primary provider
-without the flagged value, so the agent can acknowledge it and move on.
-`pii` is an extra model-backed check, not a guarantee that every secret is
-caught. You can inspect the request in Torana's **Live Feed**.
-
-With only `pii`, the scanner model decides. You can also put `pii_guard` directly
-before `pii` in Pipeline: the deterministic guard handles obvious matches first.
-They do not share state; `pii` also checks failed tool results, since failures
-can contain secrets. After the check, remove the test file:
-
-```bash
-rm demo-sensitive.txt
-```
+Repeat the synthetic test above. When `pii` flags a result, the provider
+receives **Tool output withheld**. With `pii_guard` first, the deterministic
+guard can already have replaced the fake value. The plugins keep separate
+state. The scanner also checks failed tool results because errors can
+contain secrets.
 
 Installation alone never approves, enables, or runs anything. The installer
 also accepts a reviewed local plugin directory or another repository URL.

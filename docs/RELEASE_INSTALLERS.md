@@ -6,7 +6,7 @@ the available install channel. An SDK tag is not an Edge binary release.
 
 Both scripts install the existing `torana` binary built from `cmd/torana` in
 this repository. They do not introduce a separate CLI distribution, start a
-server, install plugins, write configuration, edit shell profiles, or use sudo.
+server, install plugins, write Torana configuration, or use sudo.
 
 ## Installer contract
 
@@ -55,8 +55,10 @@ file they create. Other archive paths cannot write files. Verified bytes are
 staged in the destination directory and replace an existing regular binary;
 temporary files are cleaned on success or failure. Windows refuses replacement
 if the running executable is locked, preserving the previous binary. Stop that
-Torana instance and retry. The scripts print PATH guidance without changing
-the current process, user PATH, or shell profiles.
+Torana instance and retry. With the default directory, the Unix installer can add a PATH line to the
+user’s shell profile. The Windows installer can update the user and process
+PATH. Use `--no-modify-path` or `-NoModifyPath` respectively to opt out.
+Custom install directories leave PATH unchanged.
 
 ## Run from a reviewed checkout after a release exists
 

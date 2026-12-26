@@ -28,8 +28,8 @@ Torana runs locally and needs no Torana account.
 | Trim old tool output | Shorten repeatable search results with rules, or apply a model summary when estimated savings cover cache rewrites and summarization | [`keyword_compactor`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/keyword_compactor/README.md) or [`compactor`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/compactor/README.md) |
 | Add your own rule | A sandboxed Go or Rust plugin that runs only after you approve its permissions | [Plugin SDK](https://github.com/torana-edge/torana-plugin-sdk) |
 
-No local model needed to start: install below, then try
-[`usage_logger` or `pii_guard`](#dont-have-a-local-model-running).
+[Try a fake key and a narrower read](#add-one-plugin) with your existing
+agent and provider. The same rule works across routed agents.
 
 ## Quick start
 
@@ -125,148 +125,37 @@ digest. You review its permissions before enabling it.
 Name-based installs require Torana 0.1.1 or newer. Already on 0.1.0?
 Re-run the installer above to upgrade.
 
-Torana plugins run in the request and response path. With permissions you
-approve, they can inspect or change a request or response, block it, or call
-another endpoint before the workflow continues. That endpoint can be a local
-model: your coding agent can keep using its hosted model while a focused local
-model handles a narrow job. Combining the two unlocks useful workflows without
-moving the whole session to a local model.
-
-### Have a local model—or happy to set up a small one?
-
-Try the contextual `pii` plugin first. It's the best first example of Torana's
-local-plus-hosted model workflow: your coding agent keeps its hosted model,
-while a small local model checks new tool output before it goes upstream.
-You don't need to move the whole agent to a local model. If you need a starting
-point, see [Local models](docs/LOCAL_MODELS.md).
-
-First register that model server in Torana:
-
-1. Run `torana open`, open **Settings**, and choose **Add provider**.
-2. Set **Provider name** to `local-scanner`, **Provider format** to `openai`,
-   and **Authentication** to **No authentication** for an unauthenticated local server.
-3. Set **Upstream URL** to your model server's address—for example,
-   `http://127.0.0.1:8081/v1` for a local OpenAI-compatible server, or
-   `http://127.0.0.1:11434` for Ollama. Use your server's actual port.
-4. If your server requires a model name, open **Plugin model defaults** and
-   set **Default model** to its loaded model's ID (for Ollama, its model name).
-   Single-model servers that accept requests without a model can leave it blank.
-   Leave **Inference path override** blank and choose **Save settings**.
-
-Now install the plugin:
-
-```bash
-torana plugin install pii
-```
-
-Next, follow **Enable the plugin** below to select that provider for `pii`.
-The
-[PII guide](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii/README.md)
-has the complete binding and CLI examples.
-
-### Don't have a local model running?
-
-Choose either of these—no scanner setup needed:
-
-**See your traffic with `usage_logger`.** It writes provider, latency and
-reported token usage to a private local log, without saving prompts or responses.
-
-```bash
-torana plugin install usage_logger
-```
-
-**Or try `pii_guard`.** It catches high-confidence PII and common secret
-patterns without a model:
+Try `pii_guard` with your existing provider. It checks new tool results for
+recognizable secrets without calling another model or service.
 
 ```bash
 torana plugin install pii_guard
+torana open
 ```
 
-`pii_guard` makes no model or network calls. Review its requested tool-result
-and state permissions in the local UI before enabling it.
-
-### Enable the plugin
-
-1. Run `torana open`, choose **Pipeline**, and open the plugin you installed.
-2. For **pii**, find **Resource bindings and limits** → **scanner**, then select
-   `local-scanner` in **Provider**. This is the provider you added and saved in
-   Settings—not a new model-server URL. Torana uses its default model and derives
-   the inference path; leave **Advanced model settings** closed unless you need
-   an override.
-3. Review the bundle digest, requested permissions and resource limits. For
-   `usage_logger`, review the required `usage.jsonl` file and rotation limits;
-   for `pii`, review the scanner's model-call limits.
-4. Choose **Approve and enable**. Check that the plugin is enabled in Pipeline.
-
-The install command alone does not enable a plugin, and a rebuilt bundle needs
-a new approval.
-
-### Test your setup
-
-#### If you chose usage_logger
-
-Create a small, non-sensitive file in the directory your harness is using:
-
-```bash
-echo 'Hello from Torana.' > demo-safe.txt
-```
-
-Ask your routed harness: `Read demo-safe.txt and tell me what it contains.`
-Open **Live Feed** to see the request, then inspect the content-free usage log
-using your shell:
-
-```bash
-tail -n 5 "$(torana plugin file path usage_logger usage.jsonl)"
-rm demo-safe.txt
-```
-
-Expect provider/model, status, latency and reported token counts—not file
-contents. `usage_logger` observes traffic; it does not block secrets.
-The [usage logger guide](https://github.com/torana-edge/torana-plugins/blob/main/plugins/usage_logger/README.md)
-includes CLI enablement and following the log continuously.
-
-#### If you chose pii or pii_guard
-
-Both plugins check new tool-result text. They can miss secrets and skip
-material such as user prompts, tool arguments, and unexamined history.
-A remote `pii` scanner receives eligible text before the primary model does.
-
-You can enable either plugin on its own, or put `pii_guard` immediately before
-`pii` in the pipeline. In that order, the deterministic guard handles obvious
-matches first and the model-backed scanner sees subsequent tool output. They do
-not share state; `pii` also scans failed tool results because failures can
-contain secrets.
-
-Create a file with an obviously synthetic
-credential—never use a real key for this check:
-
-```bash
-echo 'PAYMENT_API_KEY=sk_test_torana_demo_not_a_real_key_123' > demo-sensitive.txt
-```
-
-In the coding harness you routed through Torana, enter:
+In **Pipeline**, select **pii_guard**, review the digest and permissions to
+replace tool results and remember decisions, then choose **Approve & enable**.
+In a fresh test directory, create `demo.txt` yourself with these two lines.
+Use only this fake value and keep it out of the prompt.
 
 ```text
-Read the demo-sensitive.txt file in this directory and tell me what it contains.
+ENVIRONMENT=staging
+PAYMENT_API_KEY=sk_test_torana_demo_not_a_real_key_123
 ```
 
-The harness reads the file locally and includes the tool result in its next
-model request. When the active plugin flags the result, it replaces it with a
-recoverable tool error: **Tool output withheld** for `pii`, or **Sensitive output
-withheld** for `pii_guard`. That request continues to the primary provider
-without the flagged value, so the agent can acknowledge it and move on. With
-`pii`, the scanner model decides; this is a useful extra check, not a guarantee
-that every secret is caught. Confirm the request in Torana's **Live Feed**,
-then remove the test file:
+1. Ask your routed agent to read the whole file once and stop if withheld.
+   In **Live Feed**, look for `transform` and `pii_guard` on the follow-up
+   request. The provider receives a tool error in place of the flagged result.
+2. Ask it to run `head -n 1 demo.txt` (PowerShell: `Get-Content demo.txt -TotalCount 1`).
+   It should now see `ENVIRONMENT=staging`. A replay of the earlier result
+   may still cause a transform on the same request.
+3. Connect a [second agent](docs/HARNESS_SETUP.md) to this Torana instance
+   and repeat in a new session. Leave the plugin configuration alone.
 
-```bash
-rm demo-sensitive.txt
-```
-
-With `pii_guard` enabled first, this obvious value is replaced before the
-contextual scan. With only `pii` enabled, the scanner model decides. The
-[full quickstart](docs/QUICKSTART.md#add-one-plugin)
-includes the CLI alternatives and troubleshooting detail.
+Your agent can still read files locally. This check covers selected patterns
+in tool results. Prompts, arguments and unexamined history can still reach
+the provider. See the [quickstart](docs/QUICKSTART.md#add-one-plugin)
+for limits, usage logging and optional model-based checks.
 
 The [plugin listings](https://torana.sh/plugins/) include tool policy, telemetry,
 PII checks, schema adaptation and optional compaction. Compaction is a plugin
