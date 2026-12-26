@@ -430,13 +430,9 @@ func responsesItemsWithLayout(projected []any, layout []byte, tools []engine.Too
 	}
 	ni := 0
 	for _, ri := range rawItems {
-		var t struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(ri, &t); err != nil {
-			return nil, fmt.Errorf("openai responses layout item: %w", err)
-		}
-		switch t.Type {
+		switch responseItemType(ri) {
+		case "":
+			return nil, fmt.Errorf("openai responses: invalid layout item")
 		case "message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output":
 			if mi >= len(projected) {
 				return nil, fmt.Errorf("openai responses: layout has more representable items than messages")
@@ -481,6 +477,18 @@ func mergeProjectedResponseItem(original json.RawMessage, projected any) (json.R
 	var canonical map[string]json.RawMessage
 	if err := json.Unmarshal(b, &canonical); err != nil {
 		return nil, err
+	}
+	// A shorthand message omits type and may use scalar content. Preserve
+	// those choices, but always take the text from the current projection.
+	if out["type"] == nil && string(canonical["type"]) == `"message"` {
+		delete(canonical, "type")
+		if content := out["content"]; len(content) > 0 && content[0] == '"' {
+			var parts []map[string]json.RawMessage
+			if json.Unmarshal(canonical["content"], &parts) == nil && len(parts) == 1 && len(parts[0]) == 2 &&
+				(string(parts[0]["type"]) == `"input_text"` || string(parts[0]["type"]) == `"output_text"`) && parts[0]["text"] != nil {
+				canonical["content"] = parts[0]["text"]
+			}
+		}
 	}
 	// The layout is the lossless authority for provider item details. If the
 	// canonical projection is unchanged, retain the original item rather than
@@ -1122,11 +1130,10 @@ func (a *Adapter) unmarshalResponses(rawBody []byte) (*engine.ChatRequest, error
 				Blocks: []engine.Block{{Text: &engine.TextBlock{Text: s}}},
 			})
 		} else {
-			// Try array of Responses API items: each item projects onto the
-			// ordered body in wire order — message boundaries and item order
-			// ARE the body (no layout sentinel needed).
+			// A shorthand message can precede a typed call or follow an
+			// opaque item. Only an entirely untyped array uses legacy Chat.
 			var rawItems []json.RawMessage
-			if err := json.Unmarshal(rr.Input, &rawItems); err == nil && len(rawItems) > 0 && responseItemType(rawItems[0]) != "" {
+			if err := json.Unmarshal(rr.Input, &rawItems); err == nil && slices.ContainsFunc(rawItems, hasResponseItemType) {
 				// Representable kinds project onto the ordered body; opaque
 				// kinds (reasoning, compaction, future types) are host-only
 				// topology captured raw in the layout ext and re-spliced on
@@ -1138,6 +1145,9 @@ func (a *Adapter) unmarshalResponses(rawBody []byte) (*engine.ChatRequest, error
 				sawNonToolItem := false
 				for i, rawItem := range rawItems {
 					typ := responseItemType(rawItem)
+					if typ == "" {
+						return nil, fmt.Errorf("openai responses input item %d: expected a typed item or a role/content message", i)
+					}
 					if typ == "additional_tools" {
 						if sawNonToolItem {
 							return nil, fmt.Errorf("openai responses input item %d: additional_tools must precede conversation items", i)
@@ -1158,6 +1168,7 @@ func (a *Adapter) unmarshalResponses(rawBody []byte) (*engine.ChatRequest, error
 					if err := json.Unmarshal(rawItem, &item); err != nil {
 						return nil, fmt.Errorf("openai responses input item %d: %w", i, err)
 					}
+					item.Type = typ
 					msg, merr := responsesItemToMessage(item)
 					if merr != nil {
 						return nil, fmt.Errorf("openai responses input item %d: %w", i, merr)
@@ -1363,14 +1374,35 @@ func rebuildAdditionalTool(raw json.RawMessage, path []string, tools []engine.To
 	return json.Marshal(obj)
 }
 
+func hasResponseItemType(raw json.RawMessage) bool {
+	var item struct {
+		Type jsonPresence `json:"type"`
+	}
+	return json.Unmarshal(raw, &item) == nil && bool(item.Type)
+}
+
+// Parsing and layout replay must agree on every slot. Only an omitted
+// type on a message is shorthand. Unknown explicit types remain opaque.
 func responseItemType(raw json.RawMessage) string {
 	var item struct {
-		Type string `json:"type"`
+		Type       json.RawMessage `json:"type"`
+		Role       jsonPresence    `json:"role"`
+		Content    jsonPresence    `json:"content"`
+		ToolCalls  jsonPresence    `json:"tool_calls"`
+		ToolCallID jsonPresence    `json:"tool_call_id"`
+		Reasoning  jsonPresence    `json:"reasoning_content"`
 	}
 	if json.Unmarshal(raw, &item) != nil {
 		return ""
 	}
-	return item.Type
+	if item.Type == nil && item.Role && item.Content && !item.ToolCalls && !item.ToolCallID && !item.Reasoning {
+		return "message"
+	}
+	var kind string
+	if json.Unmarshal(item.Type, &kind) != nil {
+		return ""
+	}
+	return kind
 }
 
 // ---------------------------------------------------------------------------

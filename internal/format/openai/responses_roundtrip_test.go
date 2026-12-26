@@ -8,9 +8,92 @@ import (
 	"testing"
 
 	"github.com/torana-edge/torana-edge/internal/engine"
+	"github.com/torana-edge/torana-edge/internal/engine/pbconv"
 	pb "github.com/torana-edge/torana-plugin-sdk/pb/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestResponsesMixedShorthandAndTypedItems(t *testing.T) {
+	const user = `{"role":"user","content":"Read demo"}`
+	const call = `{"type":"function_call","call_id":"call_clear","name":"Read","arguments":"{}"}`
+	const output = `{"type":"function_call_output","call_id":"call_clear","output":"ENVIRONMENT=staging"}`
+	const opaque = `{"type":"reasoning","encrypted_content":"private","future":{"n":1e999}}`
+	const last = `{"role":"user","content":[{"type":"input_text","text":"again"}],"id":"msg_1"}`
+	for _, items := range [][]string{{user, call, output}, {opaque, user, call, output, last}, {user, call, opaque, output, last}} {
+		raw := []byte(`{"model":"sample","input":[` + strings.Join(items, ",") + `]}`)
+		adapter := &Adapter{}
+		chat, err := adapter.Unmarshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := pbconv.ToPBChatRequestChecked(chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wire.ValidateReplacement(); err != nil {
+			t.Fatal(err)
+		}
+		if len(chat.Messages) < 3 || chat.Messages[0].Blocks[0].Text.Text != "Read demo" ||
+			chat.Messages[1].Blocks[0].ToolUse.ID != "call_clear" || chat.Messages[2].Blocks[0].ToolResult.ToolCallID != "call_clear" {
+			t.Fatalf("missing canonical message or tool pair: %+v", chat.Messages)
+		}
+		if len(items) > 3 && (len(chat.Messages) != 4 || chat.Messages[3].Blocks[0].Text.Text != "again") {
+			t.Fatal("later shorthand was hidden from plugins")
+		}
+		encoded, err := adapter.Marshal(chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, item := range items {
+			if got := mustInputItem(t, encoded, i); string(got) != item {
+				t.Fatalf("item %d changed: %s, want %s", i, got, item)
+			}
+		}
+		chat.Messages[0].Blocks[0].Text.Text = "updated"
+		chat.Messages[2].Blocks[0].ToolResult.Content[0].Text = "withheld"
+		encoded, err = adapter.Marshal(chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(encoded, []byte("ENVIRONMENT")) || bytes.Contains(encoded, []byte("Read demo")) {
+			t.Fatalf("stale content reappeared: %s", encoded)
+		}
+		again, err := adapter.Unmarshal(encoded)
+		if err != nil || len(again.Messages) != len(chat.Messages) || again.Messages[0].Blocks[0].Text.Text != "updated" ||
+			again.Messages[2].Blocks[0].ToolResult.Content[0].Text != "withheld" {
+			t.Fatalf("mutation did not round trip: %s (%v)", encoded, err)
+		}
+		for i, item := range items {
+			if item == opaque && string(mustInputItem(t, encoded, i)) != opaque {
+				t.Fatalf("opaque item moved or changed: %s", encoded)
+			}
+		}
+	}
+}
+
+func TestResponsesMixedInputRejectsAmbiguousItems(t *testing.T) {
+	for _, item := range []string{
+		`{"role":"user"}`, `{"content":"missing role"}`, `{"role":"user","type":null,"content":"not shorthand"}`,
+		`{"role":"assistant","content":"hi","tool_calls":[]}`, `{"role":"tool","tool_call_id":"c","content":"hi"}`,
+	} {
+		raw := []byte(`{"model":"sample","input":[{"type":"message","role":"user","content":"hi"},` + item + `]}`)
+		if _, err := (&Adapter{}).Unmarshal(raw); err == nil {
+			t.Fatalf("silently accepted %s as shorthand or opaque history", item)
+		}
+	}
+}
+
+func TestResponsesLegacyMessageArrayStillProjectsChatCalls(t *testing.T) {
+	raw := []byte(`{"model":"sample","input":[{"role":"user","content":"hi"},{"role":"assistant","tool_calls":[{"type":"function","id":"c","function":{"name":"read","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c","content":"done"}]}`)
+	chat, err := (&Adapter{}).Unmarshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !chat.ResponsesInputLayout.IsAbsent() || len(chat.Messages) != 3 ||
+		chat.Messages[1].Blocks[0].ToolUse.ID != "c" || chat.Messages[2].Blocks[0].ToolResult.ToolCallID != "c" {
+		t.Fatalf("legacy Chat array changed: %+v", chat)
+	}
+}
 
 func TestResponsesOpaqueInputItemsRoundTripInOrder(t *testing.T) {
 	original := []byte(`{
