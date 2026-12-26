@@ -108,10 +108,10 @@
         <div class="metric-card">
           <div class="metric-label">Token Traffic</div>
           <div class="metric-value" id="statTokens">0 / 0</div>
-          <div class="metric-sub">Input / Output</div>
+          <div class="metric-sub">Input including cache / Output</div>
         </div>
         <div class="metric-card">
-          <div class="metric-label">Prompt Cache</div>
+          <div class="metric-label">Prompt Cache Read Share</div>
           <div class="metric-value" id="statCacheHitRatio">N/A</div>
           <div class="metric-sub" id="statCacheTokens">Read: 0 | Write: 0</div>
         </div>
@@ -1257,12 +1257,12 @@
         `<span class="status-pill badge-5xx">${s5} 5xx</span>`;
 
       document.getElementById('statTokens').textContent =
-        `${(data.total_tokens_in || 0).toLocaleString()} / ${(data.total_tokens_out || 0).toLocaleString()}`;
+        `${(data.total_prompt_tokens ?? 0).toLocaleString()} / ${(data.total_tokens_out || 0).toLocaleString()}`;
 
       const rc = data.total_cache_read_tokens || 0, wc = data.total_cache_write_tokens || 0;
       document.getElementById('statCacheTokens').textContent = `Read: ${rc.toLocaleString()} | Write: ${wc.toLocaleString()}`;
-      const denom = rc + (data.total_tokens_in || 0);
-      document.getElementById('statCacheHitRatio').textContent = denom > 0 ? `${((rc / denom) * 100).toFixed(1)}%` : 'N/A';
+      const fraction = data.prompt_cache_read_fraction;
+      document.getElementById('statCacheHitRatio').textContent = Number.isFinite(fraction) ? `${(fraction * 100).toFixed(1)}%` : 'N/A';
 
       const bi = data.total_bytes_in || 0, bo = data.total_bytes_out || 0;
       document.getElementById('statWireBytes').textContent = formatBytes(bi + bo);
@@ -1322,7 +1322,9 @@
         const t = ev.timestamp ? ev.timestamp.replace('T', ' ').replace('Z', '').slice(0, 23) : '-';
         const lat = typeof ev.latency_ms === 'number' ? `${ev.latency_ms.toFixed(1)} ms` : '-';
         let vc = 'badge-verdict'; if (ev.verdict) vc += ` ${ev.verdict}`;
-        const vb = ev.verdict ? `<span class="badge ${vc}">${escHtml(ev.verdict)}</span>` : '<span class="faint-text">-</span>';
+        const vb = ev.verdict ? `<span class="badge ${escAttr(vc)}">${escHtml(ev.verdict)}</span>` : '<span class="faint-text">-</span>';
+        const by = ev.verdict === 'transform' && Array.isArray(ev.transformed_by)
+          ? ev.transformed_by.map(name => `<div class="mono">${escHtml(name)}</div>`).join('') : '';
         return `<tr>
           <td class="mono">${escHtml(t)}</td>
           <td><strong>${escHtml(ev.provider || '-')}</strong></td>
@@ -1332,7 +1334,7 @@
           <td>${lat}</td>
           <td>${(ev.tokens_in || 0).toLocaleString()} / ${(ev.tokens_out || 0).toLocaleString()}</td>
           <td>${(ev.cache_read_tokens || 0).toLocaleString()} / ${(ev.cache_write_tokens || 0).toLocaleString()}</td>
-          <td>${vb}</td>
+          <td>${vb}${by}</td>
         </tr>`;
       }).join('');
     }

@@ -2,13 +2,13 @@
 
 **Your coding agent. Now programmable.**
 
-Hook into every step between your agent (Claude Code, Codex, Gemini or any
-other) and the model: rewrite requests, swap models, transform streams, and add
-your own rules with sandboxed plugins. It runs locally, with no account.
+Use sandboxed plugins to rewrite model requests, switch models, and transform
+response streams across [supported coding agents and APIs](docs/HARNESS_COMPATIBILITY.md).
+Torana runs locally and needs no Torana account.
 
 [![Release](https://img.shields.io/github/v/release/torana-edge/torana-edge)](https://github.com/torana-edge/torana-edge/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Works with Claude Code, Codex, Gemini](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Gemini-2dd4bf)](docs/HARNESS_SETUP.md)
+[![Works with Claude Code, Codex HTTP, and the Gemini API](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex%20HTTP%20%C2%B7%20Gemini%20API-2dd4bf)](docs/HARNESS_COMPATIBILITY.md)
 
 [Get started](docs/QUICKSTART.md) · [Browse plugins](https://torana.sh/plugins/) ·
 [How it works](https://torana.sh/how-it-works/) · [Documentation](docs/README.md)
@@ -17,15 +17,15 @@ your own rules with sandboxed plugins. It runs locally, with no account.
   <img alt="Torana sits between your coding tools (Claude Code, Codex, OpenCode, Pi or your own agent) and model providers (Anthropic, OpenAI, DeepSeek or your own model), with WASM plugins, a Go/Rust SDK, an MCP server, a CLI and a web UI" src="https://torana.sh/readme/torana-overview.gif" width="480">
 </p>
 
-## What people use it for
+## What you can do
 
 | You want to | For example | Use |
 |---|---|---|
-| See where your tokens go | Input, output, cache-read and cache-write tokens for every request your agent makes | Live Feed, `torana stats`, [`usage_logger`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/usage_logger/README.md) |
-| Keep secrets out of what the agent sends | The agent reads a `.env`, or a failing test prints a connection string. The tool result is withheld before it leaves your machine | [`pii_guard`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii_guard/README.md) (patterns, no model) or [`pii`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii/README.md) (a small local model) |
+| See where your tokens go | Inspect the input, output, and cache usage your provider reports for requests routed through Torana | Live Feed, `torana stats`, [`usage_logger`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/usage_logger/README.md) |
+| Check new tool output for secrets | When a tool returns a recognized API key, replace the flagged result with a tool error before sending the request to the primary model | [`pii_guard`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii_guard/README.md) (patterns, no model) or [`pii`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/pii/README.md) (sends eligible text to your chosen scanner) |
 | Limit the tools the model sees | Expose search and read tools, omit deployment tools during a review | [`tool_governor`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/tool_governor/README.md) |
 | Connect different APIs | Send Anthropic-format requests to a local OpenAI-compatible model server | [Protocol bridges](docs/PROTOCOL_BRIDGES.md), no plugin needed |
-| Trim old tool output | Shorten long, rerunnable search output, only when that beats the prompt-cache rewrite cost | [`keyword_compactor`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/keyword_compactor/README.md), [`compactor`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/compactor/README.md) |
+| Trim old tool output | Shorten repeatable search results with rules, or apply a model summary when estimated savings cover cache rewrites and summarization | [`keyword_compactor`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/keyword_compactor/README.md) or [`compactor`](https://github.com/torana-edge/torana-plugins/blob/main/plugins/compactor/README.md) |
 | Add your own rule | A sandboxed Go or Rust plugin that runs only after you approve its permissions | [Plugin SDK](https://github.com/torana-edge/torana-plugin-sdk) |
 
 No local model needed to start: install below, then try
@@ -227,6 +227,10 @@ includes CLI enablement and following the log continuously.
 
 #### If you chose pii or pii_guard
 
+Both plugins check new tool-result text. They can miss secrets and skip
+material such as user prompts, tool arguments, and unexamined history.
+A remote `pii` scanner receives eligible text before the primary model does.
+
 You can enable either plugin on its own, or put `pii_guard` immediately before
 `pii` in the pipeline. In that order, the deterministic guard handles obvious
 matches first and the model-backed scanner sees subsequent tool output. They do
@@ -271,8 +275,10 @@ use case, not a promise of savings:
 
 ## Every step you can hook
 
-Plugins run between your agent and the model. They don't intercept local file
-access, shell commands or your harness's own permission prompts.
+Plugins process supported HTTP inference requests and responses, including
+server-sent events. For [Codex](docs/HARNESS_SETUP.md#codex), use HTTP/SSE
+with WebSockets disabled. Plugins don't intercept local file access, shell
+commands or your harness's own permission prompts.
 
 | Step | What a plugin can do |
 |---|---|

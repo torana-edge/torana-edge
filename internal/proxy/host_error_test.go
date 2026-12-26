@@ -608,7 +608,8 @@ func TestRespondPrecedesHostError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []byte(`{"candidates":[{"content":{"parts":[{"text":"canned response from test-responder"}],"role":"model"},"finishReason":"STOP"}],"modelVersion":"gemini","usageMetadata":{"candidatesTokenCount":0,"promptTokenCount":0,"totalTokenCount":0}}`)
+	// The model comes from /models/test:generateContent, even for a local response.
+	want := []byte(`{"candidates":[{"content":{"parts":[{"text":"canned response from test-responder"}],"role":"model"},"finishReason":"STOP"}],"modelVersion":"test","usageMetadata":{"candidatesTokenCount":0,"promptTokenCount":0,"totalTokenCount":0}}`)
 	if !bytes.Equal(normalized, want) {
 		t.Fatalf("respond body\n got: %s\nwant: %s", normalized, want)
 	}

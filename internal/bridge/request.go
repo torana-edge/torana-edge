@@ -8,6 +8,7 @@ import (
 	"github.com/torana-edge/torana-edge/internal/engine"
 	"github.com/torana-edge/torana-edge/internal/engine/pbconv"
 	"github.com/torana-edge/torana-edge/internal/format"
+	"github.com/torana-edge/torana-edge/internal/format/gemini"
 )
 
 // RequestOptions are explicit operator defaults, never inferred model limits.
@@ -47,17 +48,8 @@ func ParseRequest(p Protocol, body []byte, path string) (*engine.ChatRequest, er
 		if chat.CodeAssist != (p == GeminiCodeAssist) {
 			return nil, unsupported("request envelope for a different client protocol")
 		}
-		chat.Stream = strings.HasSuffix(strings.TrimSuffix(path, "/"), ":streamGenerateContent")
-		if p == Gemini {
-			prefix, _, ok := strings.Cut(path, ":")
-			if !ok {
-				return nil, unsupported("Gemini inference path")
-			}
-			_, name, ok := strings.Cut(prefix, "/models/")
-			if !ok || name == "" || strings.Contains(name, "/") {
-				return nil, unsupported("Gemini model path")
-			}
-			chat.Model = name
+		if !gemini.ApplyInferencePath(chat, path) {
+			return nil, unsupported("Gemini model path")
 		}
 	}
 	return chat, nil

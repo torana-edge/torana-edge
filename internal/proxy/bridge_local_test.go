@@ -95,6 +95,9 @@ func TestBridgeAnthropicUsageKeepsSourceAccounting(t *testing.T) {
 			if stats["total_tokens_in"] != float64(10) || stats["total_tokens_out"] != float64(3) || stats["total_cache_read_tokens"] != float64(20) || stats["total_cache_write_tokens"] != float64(0) {
 				t.Fatalf("source accounting: %v", stats)
 			}
+			if stats["total_prompt_tokens"] != float64(30) || stats["prompt_cache_read_fraction"] != 20.0/30.0 {
+				t.Fatalf("prompt total must use the upstream usage format: %v", stats)
+			}
 		})
 	}
 }

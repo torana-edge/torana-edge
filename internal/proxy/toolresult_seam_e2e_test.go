@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,6 +32,50 @@ func toolResultBody() string {
 		{"role":"tool","tool_call_id":"c1","content":"before","name":"read"},
 		{"role":"tool","tool_call_id":"c2","content":"sibling","name":"write"}
 	]}`
+}
+
+func TestFeedAttributesOnlyAcceptedTransforms(t *testing.T) {
+	order := []string{"test-mutator", "test-inert-a", "test-toolresult-helper", "test-router", "test-responder", "test-blocker"}
+	for _, name := range order {
+		requireWASM(t, fixturesDir+"/"+name+"/plugin.wasm")
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"x","choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	defer upstream.Close()
+	cfg := testProviderConfig(upstream.URL, "p", "openai")
+	cfg.Plugins = provider.PluginsConfig{Dir: fixturesDir, Order: order, AllowUnapproved: true}
+	srv, err := New(Config{Providers: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown(t.Context())
+	handler := srv.Handler()
+	for _, tc := range []struct {
+		message, verdict string
+		want             []string
+	}{
+		{"ordinary", "transform", []string{"test-mutator", "test-toolresult-helper"}},
+		{"routemodel", "route", nil},
+		{"respondme", "respond", nil},
+		{"blockme", "block", nil},
+	} {
+		t.Run(tc.verdict, func(t *testing.T) {
+			body := strings.Replace(toolResultBody(), `"model":"m"`, `"model":"change"`, 1)
+			body = strings.Replace(body, `"content":"u"`, `"content":"`+tc.message+`"`, 1)
+			req := httptest.NewRequest("POST", "/provider/p/v1/chat/completions", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			events := srv.feed.Snapshot()
+			if len(events) == 0 || events[0].Verdict != tc.verdict || !slices.Equal(events[0].TransformedBy, tc.want) {
+				t.Fatalf("unexpected feed attribution: %+v", events)
+			}
+			if !slices.Equal(events[0].Plugins, order) {
+				t.Fatalf("invoked list should still include observers: %v", events[0].Plugins)
+			}
+		})
+	}
 }
 
 // TestToolResultSeamRealHookE2E — the real hook rows. The OpenAI rows prove

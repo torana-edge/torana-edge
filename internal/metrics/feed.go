@@ -46,10 +46,11 @@ type RequestEvent struct {
 	// Plugins lists the names of WASM plugins that fired for this request;
 	// nil when no pipeline is loaded or no plugins ran.
 	Plugins []string `json:"plugins,omitempty"`
-	// Verdict records the control-plane outcome applied by the plugin
-	// pipeline. One of: "" (normal upstream call), "block"
-	// (env.block_request), "respond" (env.respond_request), "route"
-	// (env.route_request). Empty when no pipeline is loaded.
+	// TransformedBy lists accepted request replacements in hook order only
+	// for a transform verdict. Observers are included in Plugins alone.
+	TransformedBy []string `json:"transformed_by,omitempty"`
+	// Verdict records the final outcome. Explicit block, respond and route
+	// verdicts take precedence over a request transform.
 	Verdict string `json:"verdict,omitempty"`
 	// PluginFailure marks a plugin that failed on an OBSERVATIONAL hook, where
 	// failure_mode cannot be applied because the response had already gone to
@@ -73,6 +74,7 @@ func (f *RequestFeed) SnapshotForConversation(id string) []RequestEvent {
 	for _, event := range events {
 		if event.ConversationID == id {
 			event.Plugins = append([]string(nil), event.Plugins...)
+			event.TransformedBy = append([]string(nil), event.TransformedBy...)
 			out = append(out, event)
 		}
 	}

@@ -152,13 +152,14 @@ func testPlugin(args []string, stdout, stderr io.Writer) (resultErr error) {
 	drain = pp.DrainAndClose
 	endRequest = func() { pp.EndRequest(1) }
 	ctx := context.Background()
+	inferenceCtx := scenarioInferenceContext(ctx)
 	var runErr error
 	if len(scenario.Request) != 0 {
 		request, err := decodeScenarioRequest(scenario.Request)
 		if err != nil {
 			return fmt.Errorf("decode scenario request: %w", err)
 		}
-		actual, _, err := pp.RunBeforeRequestTracked(ctx, 1, request, nil)
+		actual, _, err := pp.RunBeforeRequestTracked(inferenceCtx, 1, request, nil)
 		if err != nil {
 			runErr = err
 		} else if len(scenario.ExpectedRequest) != 0 {
@@ -187,7 +188,7 @@ func testPlugin(args []string, stdout, stderr io.Writer) (resultErr error) {
 			if err != nil {
 				return fmt.Errorf("decode stream event %d: %w", i, err)
 			}
-			out, err := pp.RunOnStreamChunkVerified(ctx, 1, event)
+			out, err := pp.RunOnStreamChunkVerified(inferenceCtx, 1, event)
 			if err != nil {
 				runErr = err
 				break
@@ -233,7 +234,7 @@ func testPlugin(args []string, stdout, stderr io.Writer) (resultErr error) {
 		if scenario.ResponseMutable != nil {
 			mutable = *scenario.ResponseMutable
 		}
-		actual, err := pp.RunAfterResponse(ctx, 1, response, mutable)
+		actual, err := pp.RunAfterResponse(inferenceCtx, 1, response, mutable)
 		if err != nil {
 			runErr = err
 		} else if scenario.ExpectedResponse != nil {
